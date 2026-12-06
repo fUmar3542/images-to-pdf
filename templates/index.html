@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Images to PDF</title>
+<style>
+  :root {
+    --bg: #eef1f4; --panel: #ffffff; --ink: #14202b; --muted: #5b6b7a;
+    --line: #c9d2dc; --accent: #2f5bea; --accent-ink: #ffffff; --danger: #b3261e;
+    --tile: #dfe5ec;
+    --font: "Avenir Next", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #11161c; --panel: #1a222b; --ink: #e8edf2; --muted: #93a1b0;
+            --line: #2f3b48; --accent: #7a9bff; --accent-ink: #0d1420; --danger: #ff8a80; --tile: #232d38; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 var(--font); }
+  main { max-width: 1120px; margin: 0 auto; padding: 40px 20px 64px; }
+  h1 { font-size: clamp(2rem, 5vw, 3rem); line-height: 1.05; margin: 0 0 8px; letter-spacing: -0.02em; font-weight: 700; }
+  .lede { margin: 0 0 32px; color: var(--muted); max-width: 52ch; }
+  .layout { display: grid; grid-template-columns: 300px 1fr; gap: 24px; align-items: start; }
+  @media (max-width: 800px) { .layout { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px; }
+  .controls { display: grid; gap: 18px; position: sticky; top: 16px; }
+  @media (max-width: 800px) { .controls { position: static; } }
+  label { display: block; font-weight: 600; margin-bottom: 6px; }
+  input[type=text] { width: 100%; padding: 10px 12px; font: inherit; color: var(--ink); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 6px; }
+  button { font: inherit; font-weight: 600; cursor: pointer; border-radius: 6px; padding: 11px 16px;
+    border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .stat { color: var(--muted); font-size: .95rem; min-height: 1.4em; }
+  .status { min-height: 1.4em; font-size: .95rem; }
+  .status.error { color: var(--danger); }
+  .status a { color: var(--accent); font-weight: 600; }
+  .drop { border: 2px dashed var(--line); border-radius: 10px; min-height: 340px; display: grid; place-items: center;
+    text-align: center; padding: 32px; color: var(--muted); transition: border-color .15s, background .15s; }
+  .drop.over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+  .drop strong { display: block; color: var(--ink); font-size: 1.25rem; margin-bottom: 6px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 14px; }
+  .page { position: relative; background: var(--tile); border: 1px solid var(--line); border-radius: 6px; padding: 8px;
+    cursor: grab; }
+  .page.dragging { opacity: .35; }
+  .page.target { outline: 3px solid var(--accent); }
+  .page img { display: block; width: 100%; aspect-ratio: 3/4; object-fit: contain; background: #fff; border-radius: 2px; }
+  .page .noprev { aspect-ratio: 3/4; display: grid; place-items: center; background: var(--panel); color: var(--muted); font-size: .8rem; }
+  .page .meta { display: flex; justify-content: space-between; gap: 6px; margin-top: 6px; font-size: .8rem; }
+  .page .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .page .num { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .page .remove { position: absolute; top: 12px; right: 12px; width: 28px; height: 28px; padding: 0; line-height: 1;
+    border-radius: 50%; background: var(--panel); }
+  .hint { color: var(--muted); font-size: .9rem; margin: 0 0 12px; }
+  .hidden { display: none; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Images to PDF</h1>
+  <p class="lede">Choose a folder of images and get one PDF back, with a page for each image in the order you see here.</p>
+
+  <div class="layout">
+    <section class="panel controls" aria-label="Controls">
+      <div>
+        <button id="pickFolder" class="primary" style="width:100%">Choose folder</button>
+        <input id="folderInput" type="file" webkitdirectory directory multiple hidden>
+        <p class="stat" id="count">No images selected.</p>
+      </div>
+      <div>
+        <label for="name">PDF file name</label>
+        <input id="name" type="text" value="output" autocomplete="off">
+      </div>
+      <div>
+        <button id="convert" class="primary" style="width:100%" disabled>Create PDF</button>
+        <button id="clear" style="width:100%; margin-top:8px" disabled>Clear all</button>
+      </div>
+      <div class="status" id="status" role="status" aria-live="polite"></div>
+    </section>
+
+    <section class="panel" aria-label="Pages">
+      <div id="drop" class="drop">
+        <div>
+          <strong>Drop a folder or images here</strong>
+          Or use “Choose folder”. Supported: JPG, PNG, BMP, GIF, TIFF, WebP.
+        </div>
+      </div>
+      <div id="pages" class="hidden">
+        <p class="hint">Drag pages to reorder. Use × to leave one out.</p>
+        <div class="grid" id="grid"></div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script>
+const EXT = /\.(jpe?g|png|bmp|gif|tiff?|webp)$/i;
+const $ = id => document.getElementById(id);
+let items = [];          // {file, url, path}
+let dragIndex = null;
+
+const natural = (a, b) => a.path.localeCompare(b.path, undefined, { numeric: true, sensitivity: "base" });
+
+function addFiles(files) {
+  const fresh = [...files].filter(f => EXT.test(f.name)).map(f => ({
+    file: f, url: URL.createObjectURL(f), path: f.webkitRelativePath || f.name
+  }));
+  items = items.concat(fresh).sort(natural);   // same order as the original script: sorted by name
+  setStatus(fresh.length ? "" : "No supported images found in that selection.", !fresh.length);
+  render();
+}
+
+function render() {
+  const has = items.length > 0;
+  $("drop").classList.toggle("hidden", has);
+  $("pages").classList.toggle("hidden", !has);
+  $("convert").disabled = !has;
+  $("clear").disabled = !has;
+  $("count").textContent = has ? `${items.length} image${items.length === 1 ? "" : "s"} selected.` : "No images selected.";
+
+  const grid = $("grid");
+  grid.innerHTML = "";
+  items.forEach((it, i) => {
+    const el = document.createElement("div");
+    el.className = "page"; el.draggable = true;
+    const img = new Image(); img.src = it.url; img.alt = it.file.name;
+    img.onerror = () => { const n = document.createElement("div"); n.className = "noprev"; n.textContent = "No preview"; img.replaceWith(n); };
+    const meta = document.createElement("div"); meta.className = "meta";
+    meta.innerHTML = `<span class="name"></span><span class="num">${i + 1}</span>`;
+    meta.firstChild.textContent = it.file.name; meta.firstChild.title = it.path;
+    const rm = document.createElement("button"); rm.className = "remove"; rm.textContent = "×";
+    rm.setAttribute("aria-label", `Remove ${it.file.name}`);
+    rm.onclick = () => { URL.revokeObjectURL(it.url); items.splice(i, 1); render(); };
+    el.append(img, meta, rm);
+    el.addEventListener("dragstart", () => { dragIndex = i; el.classList.add("dragging"); });
+    el.addEventListener("dragend", () => { dragIndex = null; el.classList.remove("dragging"); });
+    el.addEventListener("dragover", e => { if (dragIndex !== null) { e.preventDefault(); el.classList.add("target"); } });
+    el.addEventListener("dragleave", () => el.classList.remove("target"));
+    el.addEventListener("drop", e => {
+      if (dragIndex === null) return;
+      e.preventDefault(); e.stopPropagation();
+      const [moved] = items.splice(dragIndex, 1);
+      items.splice(i, 0, moved); render();
+    });
+    grid.append(el);
+  });
+}
+
+function setStatus(msg, isError = false) {
+  const s = $("status"); s.className = "status" + (isError ? " error" : ""); s.textContent = msg;
+}
+
+// Folder picker
+$("pickFolder").onclick = () => $("folderInput").click();
+$("folderInput").onchange = e => { addFiles(e.target.files); e.target.value = ""; };
+
+// Drag & drop (files or whole folders)
+async function walk(entry, out) {
+  if (entry.isFile) { out.push(await new Promise(r => entry.file(r))); return; }
+  const reader = entry.createReader();
+  let batch;
+  do {
+    batch = await new Promise(r => reader.readEntries(r));
+    for (const child of batch) await walk(child, out);
+  } while (batch.length);
+}
+const drop = $("drop");
+["dragenter", "dragover"].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach(t => drop.addEventListener(t, () => drop.classList.remove("over")));
+drop.addEventListener("drop", async e => {
+  e.preventDefault();
+  const out = [];
+  const entries = [...e.dataTransfer.items].map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
+  if (entries.length) for (const en of entries) await walk(en, out);
+  else out.push(...e.dataTransfer.files);
+  addFiles(out);
+});
+
+$("clear").onclick = () => { items.forEach(i => URL.revokeObjectURL(i.url)); items = []; setStatus(""); render(); };
+
+// Convert
+$("convert").onclick = async () => {
+  const btn = $("convert"); btn.disabled = true; btn.textContent = "Creating PDF…";
+  setStatus("Uploading and converting…");
+  const form = new FormData();
+  items.forEach(it => form.append("images", it.file, it.file.name));
+  form.append("name", $("name").value);
+  try {
+    const res = await fetch("/convert", { method: "POST", body: form });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.error || "Something went wrong. Try again.");
+    }
+    const pages = res.headers.get("X-Page-Count");
+    const skipped = Number(res.headers.get("X-Skipped") || 0);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const name = ($("name").value.trim() || "output").replace(/\.pdf$/i, "") + ".pdf";
+    const a = document.createElement("a"); a.href = url; a.download = name; a.click();
+    const s = $("status"); s.className = "status";
+    s.innerHTML = "";
+    s.append(`PDF created with ${pages} page${pages === "1" ? "" : "s"}` + (skipped ? ` (${skipped} unreadable file${skipped === 1 ? "" : "s"} skipped). ` : ". "));
+    const link = document.createElement("a"); link.href = url; link.download = name; link.textContent = "Download again";
+    s.append(link);
+  } catch (err) {
+    setStatus(err.message, true);
+  } finally {
+    btn.disabled = items.length === 0; btn.textContent = "Create PDF";
+  }
+};
+render();
+</script>
+</body>
+</html>
